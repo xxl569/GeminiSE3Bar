@@ -1,0 +1,72 @@
+name: Build GeminiSE3Bar (roothide)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install roothide/theos & iOS 16.5 SDK
+        env:
+          THEOS: /Users/runner/theos
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          brew install ldid dpkg xz
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$THEOS"
+          mkdir -p "$THEOS/sdks"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/ios-sdks
+          git -C /tmp/ios-sdks sparse-checkout set iPhoneOS16.5.sdk
+          cp -R /tmp/ios-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+
+      - name: Build roothide deb (iphoneos-arm64e New ABI)
+        run: |
+          VER=$(grep -E '^Version:' control | awk '{print $2}' | tr -d '\r')
+          rm -rf .theos packages dist
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j4
+          mkdir -p dist
+          for f in packages/*.deb; do
+            cp "$f" "dist/GeminiSE3Bar_${VER}_roothide.deb"
+          done
+
+      - name: Verify arm64 + arm64e New ABI (0x80000002 / USERLAND24)
+        run: |
+          ls -lh dist/
+          for f in dist/*.deb; do
+            dpkg-deb -I "$f"
+            dpkg-deb -c "$f"
+          done
+          python3 - <<'PY'
+          import glob, pathlib, subprocess, struct, tempfile
+          for deb in sorted(glob.glob('dist/*.deb')):
+              with tempfile.TemporaryDirectory() as td:
+                  subprocess.check_call(['dpkg-deb', '-x', deb, td])
+                  for p in pathlib.Path(td).rglob('*.dylib'):
+                      b = p.read_bytes()
+                      assert b[:4] in (b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'), f'not fat: {p}'
+                      nfat = struct.unpack_from('>I', b, 4)[0]
+                      assert nfat == 2, f'expected 2 slices, got {nfat}'
+                      subs = []
+                      for i in range(nfat):
+                          _, fsub, off, sz, _ = struct.unpack_from('>IIIII', b, 8 + i * 20)
+                          sl = b[off:off+sz]
+                          _, _, sub = struct.unpack_from('<III', sl, 0)
+                          if (sub & 0xff) == 2:
+                              assert sub == 0x80000002, f'bad arm64e sub {hex(sub)}'
+                          subs.append(hex(sub))
+                      print(f'[ABI OK] {p.name} slices={sorted(subs)}')
+          PY
+
+      - name: Upload deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiSE3Bar-deb
+          path: dist/*.deb

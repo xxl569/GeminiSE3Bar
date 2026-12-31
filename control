@@ -1,0 +1,9 @@
+Package: com.xxl.geminise3bar
+Name: GeminiSE3Bar
+Version: 1.0.0
+Architecture: iphoneos-arm64e
+Description: 专为 iPhone SE3 等 375pt 窄屏优化 Gemini 顶部模型选择器胶囊宽度与字号，完整显示模型名称与思考强度，支持热配置参数与按需视图树诊断。
+Maintainer: xxl569
+Author: xxl569
+Section: Tweaks
+Depends: mobilesubstrate | ellekit
